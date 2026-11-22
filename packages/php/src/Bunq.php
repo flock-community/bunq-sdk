@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace Bunq\Sdk;
 
 use Bunq\Api\Client;
-use Bunq\Api\Endpoint\CreateDeviceServer;
-use Bunq\Api\Endpoint\CreateInstallation;
-use Bunq\Api\Endpoint\CreateSessionServer;
 use Bunq\Api\Model\DeviceServer;
 use Bunq\Api\Model\DeviceServerCreate;
 use Bunq\Api\Model\Installation;
@@ -65,10 +62,12 @@ final class Bunq
 
     private static function startSession(Config $config, string $installationToken, string $serverPublicKey, int $deviceId): Context
     {
-        $response = self::setupClient($config, $installationToken, $serverPublicKey)->createSessionServer(new SessionServer(secret: $config->apiKey));
-        $session = $response instanceof CreateSessionServer\Response200
-            ? $response->body
-            : throw new \RuntimeException(self::setupFailure('Session server creation failed', $response));
+        $session = self::setupClient($config, $installationToken, $serverPublicKey)
+            ->createSessionServer(new SessionServer(secret: $config->apiKey))
+            ->fold(
+                on200: static fn (SessionServerCreate $session): SessionServerCreate => $session,
+                on400: self::failure('Session server creation failed'),
+            );
 
         return new Context(
             serverPublicKey: $serverPublicKey,
@@ -84,19 +83,32 @@ final class Bunq
 
     private static function createInstallation(Config $config): InstallationCreate
     {
-        $response = self::setupClient($config)->createInstallation(new Installation(client_public_key: $config->signingKeys->publicKeyAsPem()));
-        return $response instanceof CreateInstallation\Response200
-            ? $response->body
-            : throw new \RuntimeException(self::setupFailure('Installation failed', $response));
+        return self::setupClient($config)
+            ->createInstallation(new Installation(client_public_key: $config->signingKeys->publicKeyAsPem()))
+            ->fold(
+                on200: static fn (InstallationCreate $installation): InstallationCreate => $installation,
+                on400: self::failure('Installation failed'),
+            );
     }
 
     private static function createDeviceServer(Config $config, string $installationToken, string $serverPublicKey): DeviceServerCreate
     {
-        $response = self::setupClient($config, $installationToken, $serverPublicKey)
-            ->createDeviceServer(new DeviceServer(description: $config->serviceName, secret: $config->apiKey, permitted_ips: ['*']));
-        return $response instanceof CreateDeviceServer\Response200
-            ? $response->body
-            : throw new \RuntimeException(self::setupFailure('Device server creation failed', $response));
+        return self::setupClient($config, $installationToken, $serverPublicKey)
+            ->createDeviceServer(new DeviceServer(description: $config->serviceName, secret: $config->apiKey, permitted_ips: ['*']))
+            ->fold(
+                on200: static fn (DeviceServerCreate $device): DeviceServerCreate => $device,
+                on400: self::failure('Device server creation failed'),
+            );
+    }
+
+    /**
+     * The `fold` branch for a typed 400 of a setup step: it throws with bunq's error description.
+     *
+     * @return \Closure(object, Wirespec\Response): never
+     */
+    private static function failure(string $what): \Closure
+    {
+        return static fn (object $error, Wirespec\Response $response): never => throw new \RuntimeException(self::setupFailure($what, $response));
     }
 
     /**

@@ -12,6 +12,8 @@ use Bunq\Api\Model\DeviceServer;
 use Bunq\Api\Model\InstallationCreate;
 use Bunq\Api\Model\PaymentListing;
 use Bunq\Api\Model\PaymentPage;
+use Bunq\Api\Model\ReadUser400ResponseBody;
+use Bunq\Api\Model\UserRead;
 use Bunq\Api\Wirespec;
 use Bunq\Sdk\Serialization;
 use PHPUnit\Framework\TestCase;
@@ -124,5 +126,24 @@ final class SerializationTest extends TestCase
         $response = ReadUser::fromRawResponse($this->serialization, new Wirespec\RawResponse(200, [], '{"Response":[{"UserPerson":{"id":3,"display_name":"Peter"}}]}'));
         self::assertInstanceOf(ReadUser\Response200::class, $response);
         self::assertSame('Peter', $response->body->UserPerson?->display_name);
+    }
+
+    public function testFoldCallsTheBranchOfTheResponseWithItsBodyAndTheResponse(): void
+    {
+        $describe = static fn (ReadUser\Response200|ReadUser\Response400 $response): string => $response->fold(
+            on200: static fn (UserRead $user, ReadUser\Response200 $ok): string => "{$ok->status}: {$user->UserPerson?->display_name}",
+            on400: static fn (ReadUser400ResponseBody $error, ReadUser\Response400 $bad): string => "{$bad->status}: {$error->Error[0]->error_description}",
+        );
+
+        self::assertSame('200: Peter', $describe(ReadUser::fromRawResponse($this->serialization, new Wirespec\RawResponse(200, [], '{"Response":[{"UserPerson":{"id":3,"display_name":"Peter"}}]}'))));
+        self::assertSame('400: Nope', $describe(ReadUser::fromRawResponse($this->serialization, new Wirespec\RawResponse(400, [], '{"Error":[{"error_description":"Nope"}]}'))));
+    }
+
+    public function testFoldWithoutABranchForEveryResponseIsAnError(): void
+    {
+        $response = ReadUser::fromRawResponse($this->serialization, new Wirespec\RawResponse(200, [], '{"Response":[{"UserPerson":{"id":3}}]}'));
+
+        $this->expectException(\ArgumentCountError::class);
+        $response->fold(on200: static fn (UserRead $user): ?int => $user->UserPerson?->id);
     }
 }

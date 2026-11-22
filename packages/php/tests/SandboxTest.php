@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Bunq\Sdk\Tests;
 
 use Bunq\Api\Client;
-use Bunq\Api\Endpoint\CreateSandboxUserPerson;
 use Bunq\Api\Endpoint\ListAllMonetaryAccountBankForUser;
 use Bunq\Api\Endpoint\ReadUser;
 use Bunq\Api\Model\SandboxUserPerson;
+use Bunq\Api\Model\SandboxUserPersonCreate;
 use Bunq\Api\Wirespec;
 use Bunq\Sdk\Bunq;
 use Bunq\Sdk\BunqServer;
@@ -81,8 +81,9 @@ final class SandboxTest extends TestCase
             }
         }))->createSandboxUserPerson(new SandboxUserPerson());
 
-        return $response instanceof CreateSandboxUserPerson\Response200 && $response->body->ApiKey?->api_key !== null
-            ? $response->body->ApiKey->api_key
-            : throw new \RuntimeException('Cannot create a sandbox user');
+        return $response->fold(
+            on200: static fn (SandboxUserPersonCreate $user): ?string => $user->ApiKey?->api_key,
+            on400: static fn (): null => null,
+        ) ?? throw new \RuntimeException('Cannot create a sandbox user');
     }
 }

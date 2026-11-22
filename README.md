@@ -104,7 +104,7 @@ It is thrown for:
 - a body that is not a JSON object (an HTML page from a proxy, an empty body);
 - a 200 without `Response`, or a 400 without `Error` (for example a gateway's `{"message":"Bad Request"}`).
 
-The recommended pattern is an exhaustive `when` (Kotlin), `instanceof` (Java), `if` on `status` (TypeScript), `match` (Python) or `instanceof` (PHP) over `Response200` and `Response400`, inside a `try` for the exception. See the language pages and the examples below.
+The recommended pattern is an exhaustive `when` (Kotlin), `instanceof` (Java), `if` on `status` (TypeScript), `match` (Python) or `fold` (PHP, one closure per response) over `Response200` and `Response400`, inside a `try` for the exception. See the language pages and the examples below.
 
 - Java: the exception arrives wrapped, in a `CompletionException` when you call `join()` and in an `ExecutionException` when you call `get()`. Check `getCause()`.
 - Transport failures (no connection, timeout) throw the exception of the HTTP client. The timeouts are set in the config; see Timeouts on the language pages.
@@ -190,18 +190,16 @@ asyncio.run(main())
 
 PHP:
 ```php
-use Bunq\Api\Endpoint\ReadUser;
+use Bunq\Api\Model\UserRead;
 use Bunq\Sdk\{Bunq, BunqApiError};
 
 $context = Bunq::initContext($config);
 $client = Bunq::client($context);
 try {
-    $res = $client->readUser($context->userId);
-    if ($res instanceof ReadUser\Response200) {
-        echo $res->body->UserPerson?->legal_name, PHP_EOL;
-    } else {
-        throw new RuntimeException($res->body->Error[0]->error_description ?? '');
-    }
+    echo $client->readUser($context->userId)->fold(
+        on200: fn (UserRead $user) => $user->UserPerson?->legal_name,
+        on400: fn ($error) => throw new RuntimeException($error->Error[0]->error_description ?? ''),
+    ), PHP_EOL;
 } catch (BunqApiError $e) {
     echo "Received {$e->status}: {$e->body}", PHP_EOL;
 }

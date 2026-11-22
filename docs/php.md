@@ -96,29 +96,36 @@ $config = new Config(
 
 `Bunq::client($context)` returns the client that Wirespec generates, `Bunq\Api\Client`, with one method per bunq
 operation, named after the operation id in camelCase (`readUser`, `listAllMonetaryAccountBankForUser`). Pass `null`
-for query parameters you do not use. Check the response class (`Response200` or `Response400`) to read the typed body;
-any other status throws `BunqApiError` (see Error Handling).
+for query parameters you do not use. Every method returns the response classes it can answer with, such as
+`ReadUser\Response200|ReadUser\Response400`; any other status throws `BunqApiError` (see Error Handling).
+
+Read the typed body with `fold`: it takes one closure per response, `on200` and `on400`, and calls the one for the
+response with its body and the response itself. A closure that is left out is an `ArgumentCountError`, and IDEs and
+static analysers such as PHPStan flag it, so every response is handled:
 
 ```php
-use Bunq\Api\Endpoint\ListAllMonetaryAccountBankForUser;
-use Bunq\Api\Endpoint\ReadUser;
+use Bunq\Api\Model\MonetaryAccountBankPage;
+use Bunq\Api\Model\UserRead;
 
 $client = Bunq::client($context);
 
-$user = $client->readUser($context->userId);
-if ($user instanceof ReadUser\Response200) {
-    echo $user->body->UserPerson?->legal_name, PHP_EOL;
-} else {
-    throw new RuntimeException('Received 400: ' . $user->body->Error[0]->error_description);
-}
+$name = $client->readUser($context->userId)->fold(
+    on200: fn (UserRead $user) => $user->UserPerson?->legal_name,
+    on400: fn ($error) => throw new RuntimeException('Received 400: ' . $error->Error[0]->error_description),
+);
 
-$accounts = $client->listAllMonetaryAccountBankForUser($context->userId, count: null, newer_id: null, older_id: null);
-if ($accounts instanceof ListAllMonetaryAccountBankForUser\Response200) {
-    foreach ($accounts->body->Response as $account) {
-        echo $account->display_name, PHP_EOL;
-    }
+$accounts = $client->listAllMonetaryAccountBankForUser($context->userId, count: null, newer_id: null, older_id: null)->fold(
+    on200: fn (MonetaryAccountBankPage $page) => $page->Response,
+    on400: fn () => [],
+);
+foreach ($accounts as $account) {
+    echo $account->display_name, PHP_EOL;
 }
 ```
+
+The second argument is the response, for its status and headers: `on200: fn ($body, $response) => $response->headers`.
+Checking the class with `instanceof` or `match (true)` works as well, and static analysers narrow the type in each
+branch, but they do not check that every response is handled.
 
 Every model has `validate()`, which returns the paths of the values that break a constraint of the specification.
 
@@ -130,18 +137,18 @@ is nothing to follow. Items are listed newest first. To read the next (older) pa
 `older_id` set to the id of the last item of the current page. `count` is the page size (at most 200).
 
 ```php
-use Bunq\Api\Endpoint\ListAllPaymentForUserMonetaryAccount;
+use Bunq\Api\Client;
+use Bunq\Api\Model\PaymentPage;
 
-function allPayments(Bunq\Api\Client $client, int $userId, int $monetaryAccountId): array
+function allPayments(Client $client, int $userId, int $monetaryAccountId): array
 {
     $payments = [];
     $olderId = null;
     do {
-        $response = $client->listAllPaymentForUserMonetaryAccount($userId, $monetaryAccountId, count: 200, newer_id: null, older_id: $olderId);
-        if (!$response instanceof ListAllPaymentForUserMonetaryAccount\Response200) {
-            throw new RuntimeException('Cannot list payments');
-        }
-        $page = $response->body;
+        $page = $client->listAllPaymentForUserMonetaryAccount($userId, $monetaryAccountId, count: 200, newer_id: null, older_id: $olderId)->fold(
+            on200: fn (PaymentPage $page) => $page,
+            on400: fn () => throw new RuntimeException('Cannot list payments'),
+        );
         $payments = [...$payments, ...$page->Response];
         $olderId = $page->Response === [] ? null : $page->Response[\array_key_last($page->Response)]->id;
     } while ($page->Pagination->older_url !== null && $page->Response !== []);
